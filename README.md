@@ -55,6 +55,10 @@ npm run dev
 
 `scripts/deploy.sh` で、GitHub Pages(`gh-pages` ブランチ)に公開します。
 
+## コードのライセンス
+
+ソースコードは[MITライセンス](LICENSE)です。元データ、タイル、`docs/` の画像には適用されません。これらは次の条件に従います。
+
 ## データの出典と利用条件
 
 ### Planck 2018 SMICA
