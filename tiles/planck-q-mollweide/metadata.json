@@ -1,0 +1,26 @@
+{
+  "id": "planck-q",
+  "title": "Planck 2018 SMICA Stokes Q",
+  "source": "https://irsa.ipac.caltech.edu/data/Planck/release_3/all-sky-maps/maps/component-maps/cmb/COM_CMB_IQU-smica_2048_R3.00_full.fits",
+  "unit": "uK",
+  "frame": "galactic",
+  "projection": "mollweide",
+  "extent": [
+    -162.0569369082791,
+    -81.02846845413956,
+    162.0569369082791,
+    81.02846845413956
+  ],
+  "tileSize": 256,
+  "gutter": 1,
+  "minZoom": 0,
+  "maxZoom": 4,
+  "nside": 1024,
+  "offset": -206.6205291748047,
+  "scale": 0.0068477065701265305,
+  "dataRange": [
+    -206.6205291748047,
+    242.1439208984375
+  ],
+  "hasMask": true
+}

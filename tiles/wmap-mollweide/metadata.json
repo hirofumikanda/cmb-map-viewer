@@ -1,0 +1,26 @@
+{
+  "id": "wmap",
+  "title": "WMAP 9-year ILC",
+  "source": "https://lambda.gsfc.nasa.gov/data/map/dr5/dfp/ilc/wmap_ilc_9yr_v5.fits",
+  "unit": "uK",
+  "frame": "galactic",
+  "projection": "mollweide",
+  "extent": [
+    -162.0569369082791,
+    -81.02846845413956,
+    162.0569369082791,
+    81.02846845413956
+  ],
+  "tileSize": 256,
+  "gutter": 1,
+  "minZoom": 0,
+  "maxZoom": 3,
+  "nside": 512,
+  "offset": -452.4551696777344,
+  "scale": 0.01365202029673433,
+  "dataRange": [
+    -452.4551696777344,
+    442.22998046875
+  ],
+  "hasMask": false
+}

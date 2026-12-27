@@ -1,0 +1,26 @@
+{
+  "id": "planck",
+  "title": "Planck 2018 SMICA",
+  "source": "https://irsa.ipac.caltech.edu/data/Planck/release_3/all-sky-maps/maps/component-maps/cmb/COM_CMB_IQU-smica_2048_R3.00_full.fits",
+  "unit": "uK",
+  "frame": "galactic",
+  "projection": "mollweide",
+  "extent": [
+    -162.0569369082791,
+    -81.02846845413956,
+    162.0569369082791,
+    81.02846845413956
+  ],
+  "tileSize": 256,
+  "gutter": 1,
+  "minZoom": 0,
+  "maxZoom": 5,
+  "nside": 2048,
+  "offset": -5754.99951171875,
+  "scale": 0.20834354078450446,
+  "dataRange": [
+    -5754.99951171875,
+    7898.79443359375
+  ],
+  "hasMask": true
+}

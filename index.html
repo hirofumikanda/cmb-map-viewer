@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="PlanckとWMAPの宇宙マイクロ波背景放射(CMB)全天図を拡大・移動して見られるビューワ" />
+    <title>CMB Map Viewer</title>
+    <script type="module" crossorigin src="./assets/index-CpgQbsvp.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DHKXHZlX.css">
+  </head>
+  <body>
+    <div id="map" tabindex="0" aria-label="宇宙マイクロ波背景放射の全天図"></div>
+    <form id="panel" hidden>
+      <details id="settings" open>
+      <summary>設定</summary>
+      <label>地図 <select id="source"></select></label>
+      <label>
+        表示する量 <select id="field"></select>
+        <small id="field-note" hidden>細かい模様の多くは観測の雑音です。拡大したときは表示範囲を広げてください。</small>
+      </label>
+      <label>図法 <select id="projection"></select></label>
+      <label>配色 <select id="colormap"></select></label>
+      <label>
+        表示範囲 <output id="range-value"></output>
+        <input id="range" type="range" min="50" max="1000" step="10" value="300" />
+      </label>
+      <label class="check"><input id="mask" type="checkbox" checked /> 信頼度の低い領域を暗くする</label>
+      <label class="check"><input id="grid" type="checkbox" checked /> 経緯線(銀河座標)</label>
+      <label class="check"><input id="names" type="checkbox" checked /> 天体名</label>
+      </details>
+      <div id="legend" role="img">
+        <div id="legend-bar"></div>
+        <div id="legend-labels"><span></span><span>0</span><span></span></div>
+      </div>
+    </form>
+    <div id="readout" hidden></div>
+    <p id="message" role="alert" hidden></p>
+  </body>
+</html>
