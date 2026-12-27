@@ -3,6 +3,7 @@ import './style.css';
 import OlMap from 'ol/Map';
 import type MapBrowserEvent from 'ol/MapBrowserEvent';
 import View from 'ol/View';
+import { defaults as defaultControls } from 'ol/control/defaults';
 import type WebGLTileLayer from 'ol/layer/WebGLTile';
 import { COLORMAPS } from './colormaps';
 import { createGraticule, createOutline } from './graticule';
@@ -17,9 +18,19 @@ import {
 } from './projection';
 import { createCmbLayer, createStyle, loadMeta, type Display, type TileMeta, type TileSet } from './tiles';
 
+// 配布元が指定する出典表記。Planckのデータはライセンス上、改変の明示も必要
 const SOURCES = [
-  { id: 'planck', credit: '<a href="https://irsa.ipac.caltech.edu/Missions/planck.html">ESA/Planck Collaboration</a>' },
-  { id: 'wmap', credit: '<a href="https://lambda.gsfc.nasa.gov/product/wmap/">NASA/WMAP Science Team</a>' },
+  {
+    id: 'planck',
+    credit:
+      'Credit: <a href="https://www.esa.int/Planck">ESA, Planck Collaboration</a> ' +
+      '(<a href="https://creativecommons.org/licenses/by-nc/3.0/igo/">CC BY-NC 3.0 IGO</a>、タイル化して着色)',
+  },
+  {
+    id: 'wmap',
+    credit:
+      'Credit: <a href="https://lambda.gsfc.nasa.gov/product/wmap/">NASA/WMAP Science Team, LAMBDA</a>(タイル化して着色)',
+  },
 ];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -78,6 +89,8 @@ async function main() {
   const map = new OlMap({
     target: 'map',
     layers: [outline, graticule],
+    // 出典は折りたたまず、常に表示する
+    controls: defaultControls({ attributionOptions: { collapsible: false } }),
   });
 
   /** 図法を切り替える。拡大中なら同じ場所を同じ縮尺で表示し、全天表示なら全体を収める */
