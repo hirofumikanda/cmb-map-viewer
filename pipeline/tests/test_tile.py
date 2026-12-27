@@ -9,7 +9,8 @@ from PIL import Image
 
 from healpix_io import load_map, load_mask
 from sources import SOURCES
-from tile import QMAX, TILES_DIR, build, decode, degrade, encode, max_zoom
+from projection import PROJECTIONS
+from tile import QMAX, TILES_DIR, build, decode, degrade, encode, max_zoom, tile_exists
 
 
 def read(root, meta, z, tx, ty, with_confidence=False):
@@ -17,6 +18,22 @@ def read(root, meta, z, tx, ty, with_confidence=False):
     assert rgb.shape == (258, 258, 3)
     v = decode(rgb, meta["offset"], meta["scale"])
     return (v, (rgb[..., 2] - 1.0) / 254) if with_confidence else v
+
+
+def expected_mollweide(maps, z, tx, ty):
+    """healpyに付属のモルワイデ図法(天球を内側から見た向き)で計算した期待値。楕円の外はNaN。"""
+    i = np.arange(-1, 257) + 0.5
+    n = 256 * 2**z
+    x, y = np.meshgrid(2 * (tx * 256 + i) / n - 2, 1 - 2 * (ty * 256 + i) / n)
+    inside = (x / 2) ** 2 + y**2 < 1 - 1e-9
+    theta, phi = hp.projector.MollweideProj().xy2ang(x[inside], y[inside])
+    pix, w = hp.get_interp_weights(hp.get_nside(maps[0]), theta, phi, nest=True)
+    out = []
+    for m in maps:
+        v = np.full(x.shape, np.nan)
+        v[inside] = (m[pix] * w).sum(axis=0)
+        out.append(v)
+    return out
 
 
 def expected(maps, z, tx, ty):
@@ -33,6 +50,16 @@ def expected(maps, z, tx, ty):
 
 def test_max_zoom():
     assert (max_zoom(512), max_zoom(2048)) == (3, 5)
+
+
+def test_tile_exists_covers_ellipse():
+    """作らないタイルには、楕円の内側の画素が1つもない。"""
+    proj = PROJECTIONS["mollweide"]
+    n, i = 256 * 8, np.arange(256) + 0.5
+    for tx in range(16):
+        for ty in range(8):
+            x, y = np.meshgrid((tx * 256 + i) / n - 1, 1 - 2 * (ty * 256 + i) / n)
+            assert (x**2 + y**2 < 1).any() == tile_exists(3, tx, ty, proj), (tx, ty)
 
 
 def test_encode_roundtrip_and_missing():
@@ -87,10 +114,14 @@ def test_gutter_matches_neighbours(tmp_path):
         assert np.abs(t[x, 0][-2] - t[x, 1][0]).max() <= tol
 
 
+@pytest.mark.parametrize("projection", PROJECTIONS)
 @pytest.mark.parametrize("sid", SOURCES)
-def test_generated_tiles_match_source(sid):
+def test_generated_tiles_match_source(sid, projection):
     """生成済みの全タイルを、元データから独立に計算した値と比較する。"""
-    root = TILES_DIR / sid
+    moll = projection == "mollweide"
+    root = TILES_DIR / (f"{sid}-mollweide" if moll else sid)
+    reference = expected_mollweide if moll else expected
+    proj = PROJECTIONS[projection]
     if not (root / "metadata.json").exists() or not SOURCES[sid].path.exists():
         pytest.skip("未生成")
     meta = json.loads((root / "metadata.json").read_text())
@@ -98,19 +129,22 @@ def test_generated_tiles_match_source(sid):
     m, mask = load_map(SOURCES[sid]), load_mask(SOURCES[sid])
     assert meta["hasMask"] == (mask is not None)
     assert np.isfinite(m).all()
-    assert len(list(root.rglob("*.png"))) == sum(2 * 4**z for z in range(zmax + 1))
+    grid = {
+        z: [(x, y) for x in range(2 << z) for y in range(1 << z) if tile_exists(z, x, y, proj)]
+        for z in range(zmax + 1)
+    }
+    assert len(list(root.rglob("*.png"))) == sum(map(len, grid.values()))
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         for z in range(zmax, -1, -1):
 
             def error(t, m=m, mask=mask, z=z):
                 v, c = read(root, meta, z, *t, with_confidence=True)
-                want = expected([m] if mask is None else [m, mask], z, *t)
+                want = reference([m] if mask is None else [m, mask], z, *t)
                 conf = 1 if mask is None else want[1]
-                assert np.abs(c - conf).max() <= 0.5 / 254 + 1e-5, (z, *t)
-                return np.abs(v - want[0]).max(), z, *t
+                assert np.nanmax(np.abs(c - conf)) <= 0.5 / 254 + 1e-5, (z, *t)
+                return np.nanmax(np.abs(v - want[0])), z, *t
 
-            tiles = [(x, y) for x in range(2 << z) for y in range(1 << z)]
-            worst = max(pool.map(error, tiles))
+            worst = max(pool.map(error, grid[z]))
             assert worst[0] <= meta["scale"] / 2 + 2e-3, worst  # 2e-3はfloat32平均の丸め
             if z:
                 # 欠損がないことは確認済みなので、単純平均でよい

@@ -1,9 +1,11 @@
 import { decode } from 'fast-png';
 import WebGLTileLayer, { type Style } from 'ol/layer/WebGLTile';
+import { buffer, type Extent } from 'ol/extent';
 import DataTileSource from 'ol/source/DataTile';
+import type { TileCoord } from 'ol/tilecoord';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import { COLORMAPS, dim } from './colormaps';
-import { galactic } from './projection';
+import { galactic, mollweide, type ProjectionId } from './projection';
 
 export interface TileMeta {
   id: string;
@@ -22,6 +24,21 @@ export async function loadMeta(baseUrl: string): Promise<TileMeta> {
   const res = await fetch(`${baseUrl}/metadata.json`);
   if (!res.ok) throw new Error(`${baseUrl}/metadata.json: HTTP ${res.status}`);
   return res.json();
+}
+
+/** 1つの地図の、図法ごとのタイル */
+export interface TileSet {
+  baseUrl: string;
+  meta: TileMeta;
+  projection: ProjectionId;
+}
+
+/** タイル内で中心に最も近い点が楕円の内側にあるか。pipeline/tile.py の tile_exists と同じ判定 */
+function insideEllipse(z: number, x: number, y: number): boolean {
+  const n = 2 ** z;
+  const u = Math.min(Math.max(0, x / n - 1), (x + 1) / n - 1);
+  const v = Math.min(Math.max(0, 1 - (2 * (y + 1)) / n), 1 - (2 * y) / n);
+  return u * u + v * v < 1;
 }
 
 const MISSING = -10;
@@ -73,14 +90,31 @@ export function createStyle({ colormap, range, mask }: Display): Style {
   };
 }
 
-export function createCmbLayer(baseUrl: string, meta: TileMeta, display: Display) {
+/** 重ねる幅(タイル画素)。余白1画素の中で補間が閉じる0.5未満にする */
+const OVERLAP = 0.25;
+
+/**
+ * タイルの描画範囲をわずかに広げるTileGrid。
+ * 余白付きタイルでは範囲外の画素が捨てられるため、境界上にちょうど乗った画素が、GPUの頂点位置の
+ * 丸め(1/16画素程度まであり得る)で両側のタイルから捨てられ、背景色の線になることがある。
+ * 余白に隣と同じ値があるので、重なっても見た目は変わらない。
+ */
+class OverlappingTileGrid extends TileGrid {
+  override getTileCoordExtent(tileCoord: TileCoord, tempExtent?: Extent): Extent {
+    const extent = super.getTileCoordExtent(tileCoord, tempExtent);
+    return buffer(extent, OVERLAP * this.getResolution(tileCoord[0]), extent);
+  }
+}
+
+export function createCmbLayer({ baseUrl, meta, projection }: TileSet, display: Display) {
+  const elliptical = projection === 'mollweide';
   const [minX, , maxX, maxY] = meta.extent;
   const res0 = (maxX - minX) / (2 * meta.tileSize);
 
   return new WebGLTileLayer({
     source: new DataTileSource({
-      projection: galactic,
-      tileGrid: new TileGrid({
+      projection: elliptical ? mollweide : galactic,
+      tileGrid: new OverlappingTileGrid({
         extent: meta.extent,
         origin: [minX, maxY],
         tileSize: meta.tileSize,
@@ -89,8 +123,12 @@ export function createCmbLayer(baseUrl: string, meta: TileMeta, display: Display
       bandCount: 2,
       gutter: meta.gutter,
       interpolate: true,
-      wrapX: true,
+      wrapX: !elliptical,
       loader: async (z, x, y, { signal }) => {
+        if (elliptical && !insideEllipse(z, x, y)) {
+          const size = (meta.tileSize + 2 * meta.gutter) ** 2;
+          return new Float32Array(size * 2).fill(MISSING);
+        }
         const res = await fetch(`${baseUrl}/${z}/${x}/${y}.png`, { signal });
         if (!res.ok) throw new Error(`tile ${z}/${x}/${y}: HTTP ${res.status}`);
         return decodeTile(await res.arrayBuffer(), meta);

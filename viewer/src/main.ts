@@ -5,9 +5,17 @@ import type MapBrowserEvent from 'ol/MapBrowserEvent';
 import View from 'ol/View';
 import type WebGLTileLayer from 'ol/layer/WebGLTile';
 import { COLORMAPS } from './colormaps';
-import { createGraticule } from './graticule';
-import { galactic, xToLongitude } from './projection';
-import { createCmbLayer, createStyle, loadMeta, type Display, type TileMeta } from './tiles';
+import { createGraticule, createOutline } from './graticule';
+import {
+  fromGalactic,
+  insideSky,
+  mollweide,
+  PROJECTIONS,
+  toGalactic,
+  xToLongitude,
+  type ProjectionId,
+} from './projection';
+import { createCmbLayer, createStyle, loadMeta, type Display, type TileMeta, type TileSet } from './tiles';
 
 const SOURCES = [
   { id: 'planck', credit: '<a href="https://irsa.ipac.caltech.edu/Missions/planck.html">ESA/Planck Collaboration</a>' },
@@ -28,7 +36,18 @@ async function main() {
   const loaded = await Promise.allSettled(
     SOURCES.map(async (s) => {
       const baseUrl = `${import.meta.env.BASE_URL}tiles/${s.id}`;
-      return { ...s, baseUrl, meta: await loadMeta(baseUrl) };
+      const load = async (url: string, projection: ProjectionId): Promise<TileSet> => ({
+        baseUrl: url,
+        projection,
+        meta: await loadMeta(url),
+      });
+      const equirectangular = await load(baseUrl, 'equirectangular');
+      // 専用タイルがなければ、正距円筒のタイルをOpenLayersで再投影する(拡大時は遅い)
+      const mollweide = await load(`${baseUrl}-mollweide`, 'mollweide').catch((err) => {
+        console.warn(err);
+        return equirectangular;
+      });
+      return { ...s, meta: equirectangular.meta, tiles: { equirectangular, mollweide } };
     }),
   );
   // 生成済みの地図だけを選べるようにする
@@ -36,34 +55,83 @@ async function main() {
   if (!available.length) throw (loaded[0] as PromiseRejectedResult).reason;
 
   const sourceEl = $<HTMLSelectElement>('source');
+  const projectionEl = $<HTMLSelectElement>('projection');
   const colormapEl = $<HTMLSelectElement>('colormap');
   const rangeEl = $<HTMLInputElement>('range');
   const maskEl = $<HTMLInputElement>('mask');
   const gridEl = $<HTMLInputElement>('grid');
   sourceEl.append(...available.map((s) => new Option(s.meta.title, s.id)));
   colormapEl.append(...Object.entries(COLORMAPS).map(([id, c]) => new Option(c.label, id)));
-  const requested = new URLSearchParams(location.search).get('map');
+  projectionEl.append(...Object.entries(PROJECTIONS).map(([id, p]) => new Option(p.label, id)));
+  const params = new URLSearchParams(location.search);
+  const requested = params.get('map');
   if (available.some((s) => s.id === requested)) sourceEl.value = requested!;
+  const proj = params.get('proj') ?? '';
+  if (Object.hasOwn(PROJECTIONS, proj)) projectionEl.value = proj;
 
   const res0 = 180 / available[0].meta.tileSize;
   const maxZoom = Math.max(...available.map((s) => s.meta.maxZoom));
+  const outline = createOutline();
+  outline.setZIndex(1);
   const graticule = createGraticule();
-  graticule.setZIndex(1);
+  graticule.setZIndex(2);
   const map = new OlMap({
     target: 'map',
-    layers: [graticule],
-    view: new View({
-      projection: galactic,
-      center: [0, 0],
-      resolution: 360 / window.innerWidth,
-      maxResolution: res0,
-      minResolution: res0 / 2 ** (maxZoom + 3),
-      // 左右は無限に回り込み、上下は極で止める
-      extent: [-Infinity, -90, Infinity, 90],
-      multiWorld: true,
-      enableRotation: false,
-    }),
+    layers: [outline, graticule],
   });
+
+  /** 図法を切り替える。拡大中なら同じ場所を同じ縮尺で表示し、全天表示なら全体を収める */
+  function updateProjection() {
+    const id = projectionEl.value as ProjectionId;
+    const { projection } = PROJECTIONS[id];
+    const old = map.getView();
+    const oldCenter = old.getCenter();
+    const oldResolution = old.getResolution();
+    const minResolution = res0 / 2 ** (maxZoom + 3);
+    const view =
+      projection === mollweide
+        ? new View({
+            projection,
+            center: [0, 0],
+            resolution: 1,
+            maxResolution: 1.5,
+            minResolution,
+            extent: projection.getExtent(),
+            constrainOnlyCenter: true,
+            enableRotation: false,
+          })
+        : new View({
+            projection,
+            center: [0, 0],
+            resolution: 360 / window.innerWidth,
+            maxResolution: res0,
+            minResolution,
+            // 左右は無限に回り込み、上下は極で止める
+            extent: [-Infinity, -90, Infinity, 90],
+            multiWorld: true,
+            enableRotation: false,
+          });
+    map.setView(view);
+    if (oldCenter && oldResolution && oldResolution < 0.15) {
+      const [x, y] = toGalactic(oldCenter, old.getProjection());
+      view.setResolution(oldResolution);
+      const l = xToLongitude(x);
+      view.setCenter(fromGalactic([l > 180 ? 360 - l : -l, y], projection));
+    } else if (projection === mollweide) {
+      // 操作パネルと重ならないように、広い画面では左側、狭い画面では下側に収める
+      const padding =
+        window.innerWidth > 800 ? [20, 270, 20, 40] : [$('panel').offsetHeight + 20, 10, 20, 10];
+      view.fit(projection.getExtent(), { padding });
+    }
+    setParam('proj', id);
+    $('readout').hidden = true;
+  }
+
+  function setParam(key: string, value: string) {
+    const url = new URL(location.href);
+    url.searchParams.set(key, value);
+    history.replaceState(null, '', url);
+  }
 
   let layer: WebGLTileLayer;
   let meta: TileMeta;
@@ -80,14 +148,12 @@ async function main() {
       layer.dispose();
     }
     meta = s.meta;
-    layer = createCmbLayer(s.baseUrl, meta, display());
+    layer = createCmbLayer(s.tiles[projectionEl.value as ProjectionId], display());
     layer.getSource()!.setAttributions(s.credit);
     map.addLayer(layer);
     maskEl.disabled = !meta.hasMask;
     maskEl.parentElement!.title = meta.hasMask ? '' : 'この地図にはマスクがありません';
-    const url = new URL(location.href);
-    url.searchParams.set('map', s.id);
-    history.replaceState(null, '', url);
+    setParam('map', s.id);
     $('readout').hidden = true;
   }
 
@@ -104,10 +170,12 @@ async function main() {
 
   function updateReadout(e: MapBrowserEvent) {
     if (e.dragging) return;
-    const [x, y] = e.coordinate;
-    const data = layer.getData(e.pixel) as Float32Array | null;
+    const projection = map.getView().getProjection();
     const el = $('readout');
-    el.hidden = Math.abs(y) > 90;
+    el.hidden = !insideSky(e.coordinate, projection);
+    if (el.hidden) return;
+    const [x, y] = toGalactic(e.coordinate, projection);
+    const data = layer.getData(e.pixel) as Float32Array | null;
     let value = '—';
     if (data && data[1] >= 0) {
       value = `${signed(data[0], 1)} μK`;
@@ -118,6 +186,10 @@ async function main() {
   }
 
   sourceEl.addEventListener('change', updateSource);
+  projectionEl.addEventListener('change', () => {
+    updateProjection();
+    updateSource();
+  });
   colormapEl.addEventListener('change', () => {
     layer.setStyle(createStyle(display()));
     updateLegend();
@@ -133,15 +205,18 @@ async function main() {
   $('panel').addEventListener('submit', (e) => e.preventDefault());
   map.on('pointermove', updateReadout);
   map.on('click', updateReadout);
+  // 動かすとカーソル位置の値が変わるので、次に読み取るまで隠す
+  map.on('movestart', () => ($('readout').hidden = true));
   $('map').addEventListener('pointerleave', (e) => {
     if (e.pointerType === 'mouse') $('readout').hidden = true;
   });
 
   // ブラウザが復元したフォームの値に合わせて初期化する
-  updateSource();
-  updateLegend();
-  graticule.setVisible(gridEl.checked);
   $('panel').hidden = false;
+  updateLegend();
+  updateProjection();
+  updateSource();
+  graticule.setVisible(gridEl.checked);
   if (import.meta.env.DEV) Object.assign(window, { map });
 }
 

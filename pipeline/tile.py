@@ -1,6 +1,9 @@
 """HEALPixマップを数値タイル(PNG)のピラミッドにする。
 
-使い方: python pipeline/tile.py wmap
+使い方: python pipeline/tile.py wmap [--projection mollweide]
+
+出力先: viewer/public/tiles/{id}(正距円筒)、{id}-mollweide(モルワイデ)
+        モルワイデでは、楕円に掛からないタイルは作らない。
 
 タイル: {z}/{x}/{y}.png、256px+周囲1pxの余白(258px四方)、z0は横2×縦1枚、原点は左上。
         余白は隣のタイルと同じ値で、拡大時の補間を境界でつなぐためのもの。
@@ -20,7 +23,7 @@ import numpy as np
 from PIL import Image
 
 from healpix_io import load_map, load_mask
-from projection import pixel_centers, sample
+from projection import PROJECTIONS, MapProjection, pixel_centers, sample
 from sources import SOURCES
 
 TILE_SIZE = 256
@@ -29,15 +32,28 @@ QMAX = 65535
 TILES_DIR = Path(__file__).resolve().parent.parent / "viewer" / "public" / "tiles"
 
 
-def resolution(z: int) -> float:
+EQUIRECTANGULAR = PROJECTIONS["equirectangular"]
+
+
+def resolution(z: int, proj: MapProjection = EQUIRECTANGULAR) -> float:
     """1画素あたりの度数。"""
-    return 180 / TILE_SIZE / 2**z
+    return 2 * proj.half_height / TILE_SIZE / 2**z
 
 
-def max_zoom(nside: int) -> int:
+def tile_exists(z: int, tx: int, ty: int, proj: MapProjection) -> bool:
+    """タイル内で中心に最も近い点が楕円の内側にあるか。viewer/src/tiles.ts と同じ判定。"""
+    if not proj.ellipse:
+        return True
+    n = 2**z
+    u = np.clip(0, tx / n - 1, (tx + 1) / n - 1)
+    v = np.clip(0, 1 - 2 * (ty + 1) / n, 1 - 2 * ty / n)
+    return bool(u * u + v * v < 1)
+
+
+def max_zoom(nside: int, proj: MapProjection = EQUIRECTANGULAR) -> int:
     """タイル画素がHEALPix画素より細かくなる最小のズーム。"""
     z = 0
-    while resolution(z) > hp.nside2resol(nside, arcmin=True) / 60:
+    while resolution(z, proj) > hp.nside2resol(nside, arcmin=True) / 60:
         z += 1
     return z
 
@@ -67,25 +83,34 @@ def decode(rgb: np.ndarray, offset: float, scale: float) -> np.ndarray:
     return np.where(rgb[..., 2] > 0, offset + scale * q, np.nan)
 
 
-def tile_xy(z: int, tx: int, ty: int):
-    r = resolution(z)
+def tile_xy(z: int, tx: int, ty: int, proj: MapProjection = EQUIRECTANGULAR):
+    r = resolution(z, proj)
+    top = proj.half_height
     n = TILE_SIZE + 2 * GUTTER
     x, y = pixel_centers(
-        -180 + (tx * TILE_SIZE - GUTTER) * r, 90 - (ty * TILE_SIZE - GUTTER) * r, r, n, n
+        -2 * top + (tx * TILE_SIZE - GUTTER) * r, top - (ty * TILE_SIZE - GUTTER) * r, r, n, n
     )
-    return x, np.clip(y, -90 + r / 2, 90 - r / 2)  # 極の外側は端の行を繰り返す
+    return x, np.clip(y, -top + r / 2, top - r / 2)  # 極の外側は端の行を繰り返す
 
 
-def build(m: np.ndarray, out: Path, info: dict, mask: np.ndarray | None = None) -> dict:
+def build(
+    m: np.ndarray,
+    out: Path,
+    info: dict,
+    mask: np.ndarray | None = None,
+    projection: str = "equirectangular",
+) -> dict:
+    proj = PROJECTIONS[projection]
+    top = proj.half_height
     lo, hi = float(np.nanmin(m)), float(np.nanmax(m))
     offset, scale = lo, (hi - lo) / QMAX or 1.0
-    zmax = max_zoom(hp.npix2nside(m.size))
+    zmax = max_zoom(hp.npix2nside(m.size), proj)
     meta = {
         **info,
         "unit": "uK",
         "frame": "galactic",
-        "xAxis": "x = -l",
-        "extent": [-180, -90, 180, 90],
+        "projection": projection,
+        "extent": [-2 * top, -top, 2 * top, top],
         "tileSize": TILE_SIZE,
         "gutter": GUTTER,
         "minZoom": 0,
@@ -101,12 +126,13 @@ def build(m: np.ndarray, out: Path, info: dict, mask: np.ndarray | None = None) 
 
             def write(txy, level=m, conf=mask, z=z):
                 tx, ty = txy
-                s = sample(level, *tile_xy(z, tx, ty), conf)
+                s = sample(level, *tile_xy(z, tx, ty, proj), conf, proj.to_lb)
                 v, c = (s, 1.0) if conf is None else s
                 rgb = encode(v, offset, scale, c)
                 Image.fromarray(rgb).save(out / str(z) / str(tx) / f"{ty}.png")
 
             tiles = [(tx, ty) for tx in range(2 << z) for ty in range(1 << z)]
+            tiles = [t for t in tiles if tile_exists(z, *t, proj)]
             for tx in range(2 << z):
                 (out / str(z) / str(tx)).mkdir(parents=True, exist_ok=True)
             list(pool.map(write, tiles))
@@ -122,11 +148,14 @@ def build(m: np.ndarray, out: Path, info: dict, mask: np.ndarray | None = None) 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("source", choices=SOURCES)
-    src = SOURCES[p.parse_args().source]
-    t = time.time()
-    out = TILES_DIR / src.id
-    meta = build(
-        load_map(src), out, {"id": src.id, "title": src.title, "source": src.url}, load_mask(src)
-    )
-    print(json.dumps(meta, indent=2, ensure_ascii=False))
-    print(f"{out}  {time.time() - t:.1f}秒")
+    p.add_argument("--projection", choices=PROJECTIONS, help="省略すると全図法")
+    a = p.parse_args()
+    src = SOURCES[a.source]
+    m, mask = load_map(src), load_mask(src)
+    for name in [a.projection] if a.projection else PROJECTIONS:
+        t = time.time()
+        out = TILES_DIR / (src.id if name == "equirectangular" else f"{src.id}-{name}")
+        info = {"id": src.id, "title": src.title, "source": src.url}
+        meta = build(m, out, info, mask, name)
+        print(json.dumps(meta, indent=2, ensure_ascii=False))
+        print(f"{out}  {time.time() - t:.1f}秒", flush=True)
