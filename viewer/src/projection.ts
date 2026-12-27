@@ -70,8 +70,9 @@ export const toGalactic = (c: Coordinate, projection: Projection): Coordinate =>
 export const fromGalactic = (c: Coordinate, projection: Projection): Coordinate =>
   projection === mollweide ? toMollweide(c) : [c[0], c[1]];
 
+/** 選択肢の順。先頭が既定 */
 export const PROJECTIONS = {
-  equirectangular: { label: '正距円筒図法', projection: galactic },
   mollweide: { label: 'モルワイデ図法(楕円)', projection: mollweide },
+  equirectangular: { label: '正距円筒図法', projection: galactic },
 };
 export type ProjectionId = keyof typeof PROJECTIONS;

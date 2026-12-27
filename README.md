@@ -10,13 +10,13 @@
 
 - Planck 2018 SMICAとWMAP 9年ILCの切り替え
 - 温度と偏光(Stokes Q / U)の切り替え(偏光はPlanckのみ)
-- 正距円筒図法とモルワイデ図法の切り替え
+- モルワイデ図法(既定)と正距円筒図法の切り替え
 - 配色と表示範囲(温度は±50〜±1000μK、偏光は±1〜±100μK)の変更
 - カーソル位置の銀経・銀緯・値の表示
 - 主な天体の名前の表示
 - 経緯線(銀河座標)と、信頼度の低い領域のマスク表示(Planckのみ)
 
-URLの `?map=planck|wmap`、`?field=t|q|u`、`?proj=equirectangular|mollweide` で、最初の表示を指定できます。
+URLの `?map=planck|wmap`、`?field=t|q|u`、`?proj=mollweide|equirectangular` で、最初の表示を指定できます。
 
 ### 見るときの注意
 
