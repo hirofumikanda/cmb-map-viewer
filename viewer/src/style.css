@@ -1,0 +1,99 @@
+:root {
+  color-scheme: dark;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+html,
+body,
+#map {
+  height: 100%;
+  margin: 0;
+  background: #14161a;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#panel,
+#readout {
+  position: absolute;
+  background: rgb(20 22 26 / 88%);
+  color: #f2f3f5;
+  border-radius: 6px;
+}
+
+#panel {
+  top: 8px;
+  right: 8px;
+  box-sizing: border-box;
+  width: 250px;
+  max-width: calc(100% - 60px);
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+#panel select,
+#panel input[type='range'] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0 0;
+}
+
+#panel select {
+  padding: 4px;
+  font: inherit;
+}
+
+#panel .check {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+#panel .check:has(:disabled) {
+  opacity: 0.5;
+}
+
+#legend-bar {
+  height: 12px;
+  border-radius: 2px;
+}
+
+#legend-labels {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+#readout {
+  left: 8px;
+  bottom: 8px;
+  padding: 6px 10px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+#message {
+  position: absolute;
+  inset: 40% 10% auto;
+  margin: 0;
+  color: #fff;
+  font-size: 16px;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  #panel {
+    width: 200px;
+    padding: 8px;
+    gap: 6px;
+    font-size: 13px;
+  }
+
+  #readout {
+    bottom: 36px;
+  }
+}
