@@ -10,7 +10,7 @@ name=$(git config user.name)
 email=$(git config user.email)
 rev=$(git rev-parse --short HEAD)
 
-for t in planck planck-mollweide wmap wmap-mollweide; do
+for t in {planck,planck-q,planck-u,wmap}{,-mollweide}; do
   [ -f "viewer/public/tiles/$t/metadata.json" ] || { echo "タイルがありません: $t" >&2; exit 1; }
 done
 (cd viewer && npm run build)

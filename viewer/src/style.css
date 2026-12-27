@@ -34,6 +34,21 @@ body,
   gap: 10px;
 }
 
+#settings[open] {
+  display: grid;
+  gap: inherit;
+}
+
+/* 対応ブラウザでは、開いた中身がこの要素に入る */
+#settings::details-content {
+  display: grid;
+  gap: 10px;
+}
+
+#settings summary {
+  cursor: pointer;
+}
+
 #panel select,
 #panel input[type='range'] {
   display: block;
@@ -45,6 +60,12 @@ body,
 #panel select {
   padding: 4px;
   font: inherit;
+}
+
+#panel small {
+  display: block;
+  margin-top: 4px;
+  color: #b9bec7;
 }
 
 #panel .check {

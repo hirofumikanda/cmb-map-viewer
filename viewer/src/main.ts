@@ -7,6 +7,7 @@ import { defaults as defaultControls } from 'ol/control/defaults';
 import type WebGLTileLayer from 'ol/layer/WebGLTile';
 import { COLORMAPS } from './colormaps';
 import { createGraticule, createOutline } from './graticule';
+import { createObjectLabels } from './objects';
 import {
   fromGalactic,
   insideSky,
@@ -19,19 +20,30 @@ import {
 import { createCmbLayer, createStyle, loadMeta, type Display, type TileMeta, type TileSet } from './tiles';
 
 // 配布元が指定する出典表記。Planckのデータはライセンス上、改変の明示も必要
-const SOURCES = [
+const SOURCES: { id: string; polarization: ('q' | 'u')[]; credit: string }[] = [
   {
     id: 'planck',
+    polarization: ['q', 'u'],
     credit:
       'Credit: <a href="https://www.esa.int/Planck">ESA, Planck Collaboration</a> ' +
       '(<a href="https://creativecommons.org/licenses/by-nc/3.0/igo/">CC BY-NC 3.0 IGO</a>、タイル化して着色)',
   },
   {
     id: 'wmap',
+    polarization: [],
     credit:
       'Credit: <a href="https://lambda.gsfc.nasa.gov/product/wmap/">NASA/WMAP Science Team, LAMBDA</a>(タイル化して着色)',
   },
 ];
+
+/** 表示する量。タイルの置き場所は {地図のid}{suffix} */
+const FIELDS = {
+  t: { label: '温度', suffix: '', range: { min: 50, max: 1000, step: 10, value: 300 } },
+  q: { label: '偏光 Q', suffix: '-q', range: { min: 1, max: 100, step: 1, value: 10 } },
+  u: { label: '偏光 U', suffix: '-u', range: { min: 1, max: 100, step: 1, value: 10 } },
+};
+type FieldId = keyof typeof FIELDS;
+type FieldTiles = Record<ProjectionId, TileSet>;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const signed = (v: number, digits = 0) =>
@@ -43,22 +55,35 @@ function showError(err: unknown, text: string) {
   $('message').hidden = false;
 }
 
+async function loadField(id: string): Promise<FieldTiles> {
+  const load = async (url: string, projection: ProjectionId): Promise<TileSet> => ({
+    baseUrl: url,
+    projection,
+    meta: await loadMeta(url),
+  });
+  const baseUrl = `${import.meta.env.BASE_URL}tiles/${id}`;
+  const equirectangular = await load(baseUrl, 'equirectangular');
+  // 専用タイルがなければ、正距円筒のタイルをOpenLayersで再投影する(拡大時は遅い)
+  const mollweide = await load(`${baseUrl}-mollweide`, 'mollweide').catch((err) => {
+    console.warn(err);
+    return equirectangular;
+  });
+  return { equirectangular, mollweide };
+}
+
 async function main() {
   const loaded = await Promise.allSettled(
     SOURCES.map(async (s) => {
-      const baseUrl = `${import.meta.env.BASE_URL}tiles/${s.id}`;
-      const load = async (url: string, projection: ProjectionId): Promise<TileSet> => ({
-        baseUrl: url,
-        projection,
-        meta: await loadMeta(url),
-      });
-      const equirectangular = await load(baseUrl, 'equirectangular');
-      // 専用タイルがなければ、正距円筒のタイルをOpenLayersで再投影する(拡大時は遅い)
-      const mollweide = await load(`${baseUrl}-mollweide`, 'mollweide').catch((err) => {
-        console.warn(err);
-        return equirectangular;
-      });
-      return { ...s, meta: equirectangular.meta, tiles: { equirectangular, mollweide } };
+      const fields: Partial<Record<FieldId, FieldTiles>> = { t: await loadField(s.id) };
+      await Promise.all(
+        s.polarization.map(async (f) => {
+          fields[f] = await loadField(s.id + FIELDS[f].suffix).catch((err) => {
+            console.warn(err);
+            return undefined;
+          });
+        }),
+      );
+      return { ...s, meta: fields.t!.equirectangular.meta, fields };
     }),
   );
   // 生成済みの地図だけを選べるようにする
@@ -66,17 +91,22 @@ async function main() {
   if (!available.length) throw (loaded[0] as PromiseRejectedResult).reason;
 
   const sourceEl = $<HTMLSelectElement>('source');
+  const fieldEl = $<HTMLSelectElement>('field');
   const projectionEl = $<HTMLSelectElement>('projection');
   const colormapEl = $<HTMLSelectElement>('colormap');
   const rangeEl = $<HTMLInputElement>('range');
   const maskEl = $<HTMLInputElement>('mask');
   const gridEl = $<HTMLInputElement>('grid');
+  const namesEl = $<HTMLInputElement>('names');
   sourceEl.append(...available.map((s) => new Option(s.meta.title, s.id)));
+  fieldEl.append(...Object.entries(FIELDS).map(([id, f]) => new Option(f.label, id)));
   colormapEl.append(...Object.entries(COLORMAPS).map(([id, c]) => new Option(c.label, id)));
   projectionEl.append(...Object.entries(PROJECTIONS).map(([id, p]) => new Option(p.label, id)));
   const params = new URLSearchParams(location.search);
   const requested = params.get('map');
   if (available.some((s) => s.id === requested)) sourceEl.value = requested!;
+  const field = params.get('field') ?? '';
+  if (Object.hasOwn(FIELDS, field)) fieldEl.value = field;
   const proj = params.get('proj') ?? '';
   if (Object.hasOwn(PROJECTIONS, proj)) projectionEl.value = proj;
 
@@ -86,9 +116,11 @@ async function main() {
   outline.setZIndex(1);
   const graticule = createGraticule();
   graticule.setZIndex(2);
+  const names = createObjectLabels();
+  names.setZIndex(3);
   const map = new OlMap({
     target: 'map',
-    layers: [outline, graticule],
+    layers: [outline, graticule, names],
     // 出典は折りたたまず、常に表示する
     controls: defaultControls({ attributionOptions: { collapsible: false } }),
   });
@@ -154,19 +186,34 @@ async function main() {
     mask: maskEl.checked,
   });
 
+  // 表示範囲は、量ごとに最後の値を覚えておく
+  const ranges = Object.fromEntries(
+    Object.entries(FIELDS).map(([id, f]) => [id, f.range.value]),
+  ) as Record<FieldId, number>;
+
   function updateSource() {
     const s = available.find((a) => a.id === sourceEl.value)!;
+    // 選んだ地図にない量は選べないようにし、選択中なら温度に戻す
+    for (const o of fieldEl.options) o.disabled = !s.fields[o.value as FieldId];
+    if (!s.fields[fieldEl.value as FieldId]) fieldEl.value = 't';
+    const fieldId = fieldEl.value as FieldId;
+    const { min, max, step } = FIELDS[fieldId].range;
+    Object.assign(rangeEl, { min, max, step, value: ranges[fieldId] });
+    $('field-note').hidden = fieldId === 't';
+    const tiles = s.fields[fieldId]![projectionEl.value as ProjectionId];
     if (layer) {
       map.removeLayer(layer);
       layer.dispose();
     }
-    meta = s.meta;
-    layer = createCmbLayer(s.tiles[projectionEl.value as ProjectionId], display());
+    meta = tiles.meta;
+    layer = createCmbLayer(tiles, display());
     layer.getSource()!.setAttributions(s.credit);
     map.addLayer(layer);
     maskEl.disabled = !meta.hasMask;
     maskEl.parentElement!.title = meta.hasMask ? '' : 'この地図にはマスクがありません';
     setParam('map', s.id);
+    setParam('field', fieldId);
+    updateLegend();
     $('readout').hidden = true;
   }
 
@@ -195,10 +242,11 @@ async function main() {
       if (meta.hasMask && data[1] < 0.5) value += '(信頼度低)';
     }
     const l = (Number(xToLongitude(x).toFixed(2)) % 360).toFixed(2); // 360.00°を0.00°にする
-    el.textContent = `銀経 ${l}° 銀緯 ${signed(y, 2)}° 温度 ${value}`;
+    el.textContent = `銀経 ${l}° 銀緯 ${signed(y, 2)}° ${FIELDS[fieldEl.value as FieldId].label} ${value}`;
   }
 
   sourceEl.addEventListener('change', updateSource);
+  fieldEl.addEventListener('change', updateSource);
   projectionEl.addEventListener('change', () => {
     updateProjection();
     updateSource();
@@ -208,6 +256,7 @@ async function main() {
     updateLegend();
   });
   rangeEl.addEventListener('input', () => {
+    ranges[fieldEl.value as FieldId] = rangeEl.valueAsNumber;
     layer.updateStyleVariables({ range: display().range });
     updateLegend();
   });
@@ -215,6 +264,9 @@ async function main() {
     layer.updateStyleVariables({ mask: maskEl.checked ? 1 : 0 });
   });
   gridEl.addEventListener('change', () => graticule.setVisible(gridEl.checked));
+  namesEl.addEventListener('change', () => names.setVisible(namesEl.checked));
+  // 開閉でパネルの大きさが変わるので、天体名の位置を決め直す
+  $('settings').addEventListener('toggle', () => map.render());
   $('panel').addEventListener('submit', (e) => e.preventDefault());
   map.on('pointermove', updateReadout);
   map.on('click', updateReadout);
@@ -225,11 +277,13 @@ async function main() {
   });
 
   // ブラウザが復元したフォームの値に合わせて初期化する
+  // 狭い画面では地図が隠れるので、設定を折りたたんでおく
+  $<HTMLDetailsElement>('settings').open = window.innerWidth > 800;
   $('panel').hidden = false;
-  updateLegend();
   updateProjection();
   updateSource();
   graticule.setVisible(gridEl.checked);
+  names.setVisible(namesEl.checked);
   if (import.meta.env.DEV) Object.assign(window, { map });
 }
 

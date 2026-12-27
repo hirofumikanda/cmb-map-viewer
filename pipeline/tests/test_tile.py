@@ -129,6 +129,10 @@ def test_generated_tiles_match_source(sid, projection):
     m, mask = load_map(SOURCES[sid]), load_mask(SOURCES[sid])
     assert meta["hasMask"] == (mask is not None)
     assert np.isfinite(m).all()
+    while hp.get_nside(m) > meta["nside"]:
+        m = m.reshape(-1, 4).mean(axis=1)
+        mask = mask.reshape(-1, 4).mean(axis=1, dtype=np.float32)
+    assert meta["nside"] == (SOURCES[sid].tile_nside or SOURCES[sid].nside)
     grid = {
         z: [(x, y) for x in range(2 << z) for y in range(1 << z) if tile_exists(z, x, y, proj)]
         for z in range(zmax + 1)

@@ -152,6 +152,9 @@ if __name__ == "__main__":
     a = p.parse_args()
     src = SOURCES[a.source]
     m, mask = load_map(src), load_mask(src)
+    while hp.npix2nside(m.size) > (src.tile_nside or src.nside):
+        m = degrade(m)
+        mask = None if mask is None else degrade(mask)
     for name in [a.projection] if a.projection else PROJECTIONS:
         t = time.time()
         out = TILES_DIR / (src.id if name == "equirectangular" else f"{src.id}-{name}")

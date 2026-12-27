@@ -26,7 +26,7 @@ export async function loadMeta(baseUrl: string): Promise<TileMeta> {
   return res.json();
 }
 
-/** 1つの地図の、図法ごとのタイル */
+/** 1枚の地図の、ある図法のタイル */
 export interface TileSet {
   baseUrl: string;
   meta: TileMeta;

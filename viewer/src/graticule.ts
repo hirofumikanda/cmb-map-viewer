@@ -46,7 +46,7 @@ export function createGraticule() {
   });
 }
 
-function canvasLayer(draw: (ctx: CanvasRenderingContext2D, frame: FrameState) => void) {
+export function canvasLayer(draw: (ctx: CanvasRenderingContext2D, frame: FrameState) => void) {
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
   return new Layer({
@@ -62,7 +62,7 @@ function canvasLayer(draw: (ctx: CanvasRenderingContext2D, frame: FrameState) =>
   });
 }
 
-function screen({ size: [w, h], viewState: { center, resolution } }: FrameState) {
+export function screen({ size: [w, h], viewState: { center, resolution } }: FrameState) {
   return {
     w,
     h,
